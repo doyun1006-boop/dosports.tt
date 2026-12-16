@@ -38,19 +38,6 @@ const defaults = {
   ]
 };
 
-const fallbackSchedule = {
-  ...defaults,
-  lessons: [
-    { id: "sample-basketball-1", category: "basketball", day: "월", startTime: "15:00", endTime: "16:00", name: "모집중", grade: "초등부", capacity: 12, currentStudents: 7, place: "1코트" },
-    { id: "sample-basketball-2", category: "basketball", day: "수", startTime: "16:00", endTime: "17:00", name: "오픈반", grade: "초4-6", capacity: 12, currentStudents: 6, place: "메인코트" },
-    { id: "sample-basketball-3", category: "basketball", day: "금", startTime: "19:00", endTime: "20:00", name: "오픈반", grade: "초5-중등", capacity: 12, currentStudents: 4, place: "메인코트" },
-    { id: "sample-soccer-1", category: "soccer", day: "화", startTime: "16:00", endTime: "17:00", name: "초등부", grade: "초5-6", capacity: 10, currentStudents: 3, place: "풋살장" },
-    { id: "sample-soccer-2", category: "soccer", day: "목", startTime: "18:00", endTime: "19:00", name: "비기너 화,목 주2회", grade: "초등 저학년", capacity: 8, currentStudents: 0, place: "풋살장" },
-    { id: "sample-kids-1", category: "kids", day: "월", startTime: "17:00", endTime: "18:00", name: "유치부 모집", grade: "5세반, 6세반, 7세반", capacity: 8, currentStudents: 3, place: "키즈룸" },
-    { id: "sample-kids-2", category: "kids", day: "토", startTime: "11:00", endTime: "11:50", name: "유아 밸런스", grade: "5-7세", capacity: 8, currentStudents: 6, place: "키즈룸" }
-  ]
-};
-
 let categories = [...defaultCategories];
 
 function getStorageItem(key, fallback) {
@@ -215,11 +202,7 @@ function byDayAndTime(a, b) {
 }
 
 function capacityText(lesson) {
-  const current = Number(lesson.currentStudents);
-  if (Number.isFinite(current) && current >= 8 && latestData !== fallbackSchedule) return '마감 임박 · 상담필요';
-  const limit = Number(lesson.capacity);
-  const special = /팀반|반축구|대표|심화|개인|레슨|Private|Develop|Overcome/i.test(lesson.name || '');
-  return !special && lesson.consultRequired !== true && lesson.registrationStatus !== 'consult' && Number.isFinite(current) && current >= 0 && limit > current && latestData !== fallbackSchedule ? '참여가능' : '상담필요';
+  return ({open:"참여가능", soon:"마감 임박 · 상담필요", wait:"대기 접수", closed:"마감", consult:"상담필요"})[lesson.registrationStatus] || "상담필요";
 }
 
 function categoryInfo(id = activeCategory) {
@@ -650,36 +633,38 @@ function render(data) {
   renderTimetable(lessons);
 }
 
+let loading = false;
+const stampText = d => d?.checkedAt ? new Date(d.checkedAt).toLocaleString("ko-KR", {timeZone:"Asia/Seoul", month:"numeric", day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 async function loadSchedule() {
+  if (loading) return;
+  loading = true;
   try {
-    const response = await fetch("/.netlify/functions/schedule", { cache: "no-store" });
-    if (!response.ok) throw new Error(`시간표 API 오류 ${response.status}`);
-    const incomingData = await response.json();
-    const incomingHash = scheduleHash(incomingData);
-
-    if (incomingHash !== latestDataHash) {
-      latestData = incomingData;
-      latestDataHash = incomingHash;
-      render(latestData);
-    } else {
-      latestData = incomingData;
-    }
-
+    const response = await fetch("/.netlify/functions/schedule", {cache:"no-store",signal:AbortSignal.timeout(10000)});
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!Array.isArray(data.lessons) || data.storageWarning) throw Error();
+    const hash = scheduleHash({...data,checkedAt:0});
+    latestData=data;
+    if (hash !== latestDataHash) { render(data); latestDataHash=hash; }
+    setStorageItem("doApprovedV1",JSON.stringify(data));
+    if(data.stale) throw Error();
     liveDot.classList.remove("offline");
     connectionWarning.hidden = true;
-    lastUpdated.textContent = "연결됨";
-  } catch (error) {
+    lastUpdated.textContent = "확인 " + stampText(data);
+  } catch {
     liveDot.classList.add("offline");
-    lastUpdated.textContent = "연결 재시도 중";
-
-    if (!latestData) {
-      latestData = fallbackSchedule;
-      latestDataHash = scheduleHash(fallbackSchedule);
-      render(fallbackSchedule);
-      connectionWarning.hidden = false;
-      connectionWarning.textContent = "현재 시간표 저장 서버와 연결되지 않아 예시 시간표를 표시하고 있습니다.";
+    if(!latestData) {
+      try { latestData=JSON.parse(getStorageItem("doApprovedV1","null")); } catch {}
     }
-  }
+    if (latestData?.lessons && !latestData.offline) {
+      latestData = {...latestData, offline:true, stale:true, lessons:latestData.lessons.map(l=>({...l,registrationStatus:l.registrationStatus==="closed"?"closed":"consult"}))};
+      latestDataHash="";
+      render(latestData);
+    }
+    lastUpdated.textContent = stampText(latestData) || "연결 대기";
+    connectionWarning.hidden=false;
+    connectionWarning.textContent = latestData ? "최근 저장된 시간표입니다. 최신 모집 현황은 학원에 문의해 주세요." : "시간표를 불러오지 못했습니다. 연결을 다시 시도하고 있습니다.";
+  } finally {loading=false;}
 }
 
 board.addEventListener("click", (event) => {
@@ -717,4 +702,4 @@ window.addEventListener("resize", () => {
 });
 
 loadSchedule();
-setInterval(loadSchedule, 2000);
+setInterval(loadSchedule, 30000);

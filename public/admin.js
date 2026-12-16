@@ -393,6 +393,7 @@ function renderEditor() {
   });
 }
 
+let managedLessons = null;
 async function loadSchedule() {
   try {
     const response = await fetch("/.netlify/functions/schedule", { cache: "no-store" });
@@ -406,6 +407,9 @@ async function loadSchedule() {
     ensureActiveCategory();
     actionLinks = normalizeActionLinks(data);
     lessons = (data.lessons || []).map(normalizeLesson);
+    managedLessons = data.managed ? JSON.stringify([categories,lessons]) : null;
+    saveBtn.disabled = !managedLessons;
+    if(data.managed) saveBtn.textContent = "안내 저장 · 반 수정은 DO관리 공개시간표에서";
     renderEditor();
   } catch (error) {
     academyNameInput.value = defaults.academyName;
@@ -415,7 +419,7 @@ async function loadSchedule() {
     categories = normalizeCategories(defaults);
     ensureActiveCategory();
     actionLinks = normalizeActionLinks(defaults);
-    lessons = fallbackLessons.map(normalizeLesson);
+    lessons = []; saveBtn.disabled = true;
     renderEditor();
     throw new Error("시간표 저장 서버와 연결되지 않았습니다. GitHub 파일 구조와 Netlify Functions 배포 상태를 확인해 주세요.");
   }
@@ -423,6 +427,7 @@ async function loadSchedule() {
 
 async function saveSchedule() {
   updateFromInputs();
+  if(!managedLessons || managedLessons !== JSON.stringify([categories,lessons])) throw Error("수업과 종목은 DO관리 공개시간표에서 변경해 주세요.");
   const payload = {
     academyName: academyNameInput.value.trim() || defaults.academyName,
     heroTitle: heroTitleInput.value.trim() || defaults.heroTitle,
