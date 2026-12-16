@@ -30,18 +30,17 @@ const defaults = {
   actionLinks: defaultActionLinks
 };
 
-const seedSchedule = {
-  ...defaults,
-  lessons: [
-    { id: "sample-basketball-1", category: "basketball", day: "월", startTime: "15:00", endTime: "16:00", name: "농구 기초반", grade: "초1-3", capacity: 10, currentStudents: 7, place: "1코트" },
-    { id: "sample-basketball-2", category: "basketball", day: "수", startTime: "17:00", endTime: "18:20", name: "농구 스킬반", grade: "초4-6", capacity: 12, currentStudents: 10, place: "메인코트" },
-    { id: "sample-basketball-3", category: "basketball", day: "금", startTime: "19:00", endTime: "20:30", name: "중등 농구반", grade: "중1-3", capacity: 12, currentStudents: 8, place: "메인코트" },
-    { id: "sample-soccer-1", category: "soccer", day: "화", startTime: "16:00", endTime: "17:00", name: "축구 기초반", grade: "초1-2", capacity: 12, currentStudents: 9, place: "풋살장" },
-    { id: "sample-soccer-2", category: "soccer", day: "목", startTime: "18:00", endTime: "19:20", name: "축구 게임반", grade: "초3-5", capacity: 14, currentStudents: 14, place: "풋살장" },
-    { id: "sample-kids-1", category: "kids", day: "월", startTime: "16:20", endTime: "17:10", name: "키즈 체육", grade: "6-7세", capacity: 8, currentStudents: 5, place: "키즈룸" },
-    { id: "sample-kids-2", category: "kids", day: "토", startTime: "11:00", endTime: "11:50", name: "유아 밸런스", grade: "5-7세", capacity: 8, currentStudents: 6, place: "키즈룸" }
-  ]
-};
+function publicLesson(l, stale) {
+  const special = /팀반|반축구|대표|심화|개인|레슨|Private|Develop|Overcome/i.test(l.name);
+  const status = l.intake === 'closed' ? 'closed'
+    : stale ? 'consult'
+    : l.intake !== 'auto' ? l.intake
+    : special || !l.capacity ? 'consult'
+    : l.currentStudents >= l.capacity ? 'wait'
+    : l.currentStudents >= 8 ? 'soon' : 'open';
+  const {intake, ...safe} = l;
+  return {...safe, registrationStatus:status, consultRequired:status !== 'open'};
+}
 
 function json(statusCode, body) {
   return {
@@ -153,6 +152,8 @@ function sanitizeSchedule(input = {}) {
           grade: String(lesson.grade || "").slice(0, 40),
           capacity: safeNumber(lesson.capacity),
           currentStudents: safeNumber(lesson.currentStudents),
+          intake: ["auto","closed","wait","consult"].includes(lesson.intake) ? lesson.intake :
+            (lesson.consultRequired || lesson.registrationStatus === "consult" ? "consult" : "auto"),
           place: String(lesson.place || lesson.room || "").slice(0, 50)
         }))
       : []
@@ -189,14 +190,18 @@ exports.handler = async (event) => {
   if (event.httpMethod === "GET") {
     try {
       const store = getScheduleStore();
-      const saved = await store.get("current", { type: "json" });
-      return json(200, saved ? sanitizeSchedule(saved) : seedSchedule);
-    } catch (error) {
-      console.error("GET schedule storage warning", error);
-      return json(200, {
-        ...seedSchedule,
-        storageWarning: `Netlify Blobs 저장소 연결 전이라 기본 시간표를 표시합니다. 상세: ${error.message || error}`
-      });
+      const [saved, catalog] = await Promise.all([
+        store.get("current", {type:"json"}), store.get("published-v1", {type:"json"})
+      ]);
+      if (!saved || (!catalog && !Array.isArray(saved.lessons))) throw Error("No schedule");
+      const sourceAt = catalog?.sourceAt || null;
+      const checkedAt = catalog?.checkedAt || null;
+      const stale = !checkedAt || Date.now()-checkedAt > 10*60000 || !sourceAt || Date.now()-sourceAt > 30*3600000;
+      const data = sanitizeSchedule({...saved, lessons: catalog ? catalog.lessons : saved.lessons});
+      data.lessons = data.lessons.map(l => publicLesson(l, stale));
+      return json(200, {...data, managed:!!catalog, stale, sourceAt, checkedAt});
+    } catch {
+      return json(503, {message:"시간표를 불러올 수 없습니다."});
     }
   }
 
@@ -216,10 +221,19 @@ exports.handler = async (event) => {
       const parsed = JSON.parse(event.body || "{}");
       const schedule = sanitizeSchedule(parsed);
       const store = getScheduleStore();
+      const catalog = await store.get("published-v1", {type:"json"});
+      if (catalog) {
+        const previous = await store.get("current", {type:"json"});
+        if (!previous) return json(503, {message:"저장 연결을 확인해 주세요."});
+        // The original catalog is retained intact for rollback. The admin may edit notices and links.
+        schedule.categories = previous.categories;
+        schedule.lessons = previous.lessons;
+      }
       await store.setJSON("current", schedule);
+      if (catalog) return json(200, {managed:true});
       return json(200, schedule);
     } catch (error) {
-      return json(500, errorBody("시간표 저장 중 오류가 발생했습니다", error));
+      return json(500, {message:"시간표 저장 중 오류가 발생했습니다."});
     }
   }
 
