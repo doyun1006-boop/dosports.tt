@@ -463,7 +463,15 @@ function renderTabs(lessons) {
 }
 
 function renderLessonCard(lesson, options = {}) {
-  const card = document.createElement("div");
+  const canRequest = latestData?.managed && !latestData.stale && lesson.registrationStatus !== "closed";
+  const card = document.createElement(canRequest ? "a" : "div");
+  if (canRequest) {
+    card.href = "https://dosportsclub.com/r8/?mode=regular&lesson=" + encodeURIComponent(lesson.id);
+    card.target = "_blank";
+    card.rel = "noopener";
+    card.style.textDecoration = "none";
+    card.style.cursor = "pointer";
+  }
   const laneCount = Number(options.laneCount || 1);
   // v17: 글씨 축소/말줄임 대신 요일 칸을 오른쪽으로 넓혀 가독성을 확보합니다.
   card.className = `timetable-lesson ${lessonVariant(lesson)}${laneCount > 1 ? " is-overlap" : ""}`;
@@ -475,8 +483,8 @@ function renderLessonCard(lesson, options = {}) {
     capacityText(lesson),
     lesson.place || ""
   ].filter(Boolean).join(" · ");
-  card.title = detailText;
-  card.setAttribute("aria-label", detailText);
+  card.title = detailText + (canRequest ? " · 체험 및 수강 신청 (새 창)" : "");
+  card.setAttribute("aria-label", lesson.day + "요일 " + card.title);
   card.innerHTML = `
     <span class="lesson-time">${escapeHtml(exactTime)}</span>
     <p class="lesson-name">${escapeHtml(lesson.name || "수업명 미입력")}</p>
