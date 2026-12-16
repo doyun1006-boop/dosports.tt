@@ -448,12 +448,21 @@ function assignLessonLanes(dayLessons) {
   return { assignments, maxLaneCount };
 }
 
+function vacancyTab(id) {
+  return id === "category-ea99a27a54c0" || /모집\s*중/.test(categoryInfo(id).label);
+}
+
+function inCategory(lesson, id) {
+  if (vacancyTab(id)) return !latestData.stale && lesson.vacant === true && lesson.registrationStatus === "open";
+  return lesson.category === id;
+}
+
 function renderTabs(lessons) {
   categoryTabs.innerHTML = "";
   ensureActiveCategory();
 
   categories.forEach((category) => {
-    const count = lessons.filter((lesson) => lesson.category === category.id).length;
+    const count = lessons.filter((lesson) => inCategory(lesson, category.id)).length;
     const button = document.createElement("button");
     button.type = "button";
     button.className = `tab-button ${activeCategory === category.id ? "active" : ""}`;
@@ -477,9 +486,10 @@ function renderLessonCard(lesson, options = {}) {
   // v17: 글씨 축소/말줄임 대신 요일 칸을 오른쪽으로 넓혀 가독성을 확보합니다.
   card.className = `timetable-lesson ${lessonVariant(lesson)}${laneCount > 1 ? " is-overlap" : ""}`;
   const exactTime = `${lesson.startTime || "--:--"}~${lesson.endTime || "--:--"}`;
+  const title = (vacancyTab(activeCategory) ? categoryInfo(lesson.category).label + " · " : "") + (lesson.name || "수업명 미입력");
   const detailText = [
     exactTime,
-    lesson.name || "수업명 미입력",
+    title,
     lesson.grade || "학년 미정",
     capacityText(lesson),
     lesson.place || ""
@@ -488,7 +498,7 @@ function renderLessonCard(lesson, options = {}) {
   card.setAttribute("aria-label", lesson.day + "요일 " + card.title);
   card.innerHTML = `
     <span class="lesson-time">${escapeHtml(exactTime)}</span>
-    <p class="lesson-name">${escapeHtml(lesson.name || "수업명 미입력")}</p>
+    <p class="lesson-name">${escapeHtml(title)}</p>
     <span class="lesson-subline">
       <span class="grade-chip">${escapeHtml(lesson.grade || "학년 미정")}</span>
       <strong class="capacity-text">${escapeHtml(capacityText(lesson))}</strong>
@@ -602,12 +612,14 @@ function renderTimetableSection(title, days, lessons) {
   return section;
 }
 function renderTimetable(lessons) {
-  const filteredLessons = lessons.filter((lesson) => lesson.category === activeCategory).sort(byDayAndTime);
+  const filteredLessons = lessons.filter((lesson) => inCategory(lesson, activeCategory)).sort(byDayAndTime);
   board.innerHTML = "";
 
   if (!filteredLessons.length) {
     emptyState.hidden = false;
-    emptyState.textContent = `${categoryInfo().label} 시간표에 등록된 수업이 없습니다.`;
+    emptyState.textContent = vacancyTab(activeCategory)
+      ? latestData.stale ? "모집 현황을 확인하고 있습니다." : "현재 빈자리로 모집 중인 반이 없습니다."
+      : `${categoryInfo().label} 시간표에 등록된 수업이 없습니다.`;
     return;
   }
 
