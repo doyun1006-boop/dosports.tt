@@ -35,11 +35,12 @@ function publicLesson(l, stale) {
   const status = l.intake === 'closed' ? 'closed'
     : stale ? 'consult'
     : l.intake !== 'auto' ? l.intake
+    : l.currentStudents === 0 && l.capacity > 0 ? 'open'
     : special || !l.capacity ? 'consult'
     : l.currentStudents >= l.capacity ? 'wait'
     : l.currentStudents >= 8 ? 'soon' : 'open';
   const {intake, ...safe} = l;
-  return {...safe, registrationStatus:status, consultRequired:status !== 'open'};
+  return {...safe, registrationStatus:status, vacant:status === 'open' && l.currentStudents === 0, consultRequired:status !== 'open'};
 }
 
 function json(statusCode, body) {
