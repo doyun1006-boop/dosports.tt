@@ -202,6 +202,7 @@ function byDayAndTime(a, b) {
 }
 
 function capacityText(lesson) {
+  if (lesson.registrationStatus === "open" && lesson.vacant) return "빈자리 · 신청 가능";
   return ({open:"참여가능", soon:"마감 임박 · 상담필요", wait:"대기 접수", closed:"마감", consult:"상담필요"})[lesson.registrationStatus] || "상담필요";
 }
 
